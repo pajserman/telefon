@@ -2,6 +2,7 @@
 
 from array import array
 from collections import deque
+from http.server import BaseHTTPRequestHandler
 import errno
 import math
 import os
@@ -18,6 +19,7 @@ import unittest
 import wave
 
 from server.admin import add_extension, initialize, remove_extension
+from server.phonebook import create_server as create_phonebook_server
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,6 +73,92 @@ class Process:
             self.process.stdin.close()
         if self.process.stdout is not None:
             self.process.stdout.close()
+
+@unittest.skipUnless((ROOT / "client/build/telefon").is_file(), "build the client with make -C client")
+class ClientPhonebookTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.state = Path(self.temporary.name) / "state"
+        initialize(self.state, "localhost", Path("/usr/lib/asterisk/modules"))
+        try:
+            self.server = create_phonebook_server(self.state, 8081, "127.0.0.1")
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE:
+                self.skipTest("TCP 8081 is already in use.")
+            raise
+        thread = threading.Thread(target=self.server.serve_forever)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+        secret = Path(self.temporary.name) / "password"
+        secret.write_text("test-only-password\n")
+        secret.chmod(0o600)
+        self.client = Process([
+            str(ROOT / "client/build/telefon"), "--server", "127.0.0.1",
+            "--number", "0101", "--password-file", str(secret), "--null-audio",
+        ])
+        self.addCleanup(self.client.close)
+        self.client.wait_for("Commands:")
+
+    def test_list_fetches_current_phonebook_with_unicode_and_empty_result(self) -> None:
+        from server.admin import rename_extension
+        self.client.send("list")
+        self.client.wait_for("(no phones provisioned)")
+        add_extension(self.state, "0101", "Café workshop")
+        add_extension(self.state, "0102", "Second phone")
+        self.client.send("list")
+        self.client.wait_for("0101\tCafé workshop")
+        self.client.wait_for("0102\tSecond phone")
+        rename_extension(self.state, "0102", "Updated phone")
+        remove_extension(self.state, "0101")
+        self.client.send("list")
+        self.client.wait_for("0102\tUpdated phone")
+
+    def test_list_reports_errors_and_keeps_processing_commands_during_slow_fetch(self) -> None:
+        from unittest.mock import patch
+        started = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def unavailable(state: Path) -> list[dict[str, str]]:
+            started.set()
+            release.wait(timeout=5)
+            raise ValueError("test unavailable")
+
+        with patch("server.phonebook.list_extensions", side_effect=unavailable):
+            self.client.send("list")
+            self.assertTrue(started.wait(timeout=5))
+            self.client.send("hangup")
+            self.client.wait_for("no call to hang up", timeout=2)
+            self.client.send("list")
+            self.client.wait_for("phonebook request is already in progress", timeout=2)
+            release.set()
+            self.client.wait_for("phonebook server returned HTTP 500")
+        self.client.send("list")
+        self.client.wait_for("(no phones provisioned)")
+
+    def test_list_rejects_malformed_and_oversized_responses(self) -> None:
+        from unittest.mock import patch
+
+        for body, length, message in (
+            (b"0101\tbad\x1b[2J\n", 13, "invalid or truncated phonebook response"),
+            (b"", 5 * 1024 * 1024, "invalid or oversized phonebook response"),
+        ):
+            def respond(handler: BaseHTTPRequestHandler) -> None:
+                # The server's existing handler supplies the socket and HTTP framing.
+                handler.send_response(200)
+                handler.send_header("Content-Type", "text/tab-separated-values; charset=utf-8")
+                handler.send_header("Content-Length", str(length))
+                handler.end_headers()
+                handler.wfile.write(body)
+
+            with self.subTest(body=body), patch.object(self.server.RequestHandlerClass, "do_GET", respond):
+                self.client.send("list")
+                self.client.wait_for(message)
+        self.client.send("list")
+        self.client.wait_for("(no phones provisioned)")
 
 
 @unittest.skipUnless((ROOT / "client/build/telefon").is_file(), "build the client with make -C client")

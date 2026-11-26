@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import json
 import subprocess
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 from server.admin import add_extension, database, initialize, list_extensions
 from server.web import create_server, phone_states
+from server.phonebook import create_server as create_phonebook_server
 
 
 class PhoneStateTests(unittest.TestCase):
@@ -38,6 +40,49 @@ class PhoneStateTests(unittest.TestCase):
         with patch("server.web.subprocess.run", side_effect=subprocess.TimeoutExpired("asterisk", 3)):
             with self.assertRaises(subprocess.TimeoutExpired):
                 phone_states(Path("/state"))
+
+class PhonebookTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.state = Path(temporary.name) / "state"
+        initialize(self.state, "localhost", Path("/usr/lib/asterisk/modules"))
+        self.server = create_phonebook_server(self.state, 0, "127.0.0.1")
+        thread = threading.Thread(target=self.server.serve_forever)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, method: str = "GET", path: str = "/phonebook") -> tuple[int, str]:
+        connection = HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            connection.request(method, path)
+            response = connection.getresponse()
+            return response.status, response.read().decode()
+        finally:
+            connection.close()
+
+    def test_directory_contains_names_not_credentials_and_stays_fresh(self) -> None:
+        from server.admin import rename_extension, remove_extension
+        self.assertEqual(self.request(), (200, ""))
+        password = add_extension(self.state, "0102", "Second")
+        add_extension(self.state, "0101", "Café\x7f\u202e")
+        status, body = self.request()
+        self.assertEqual(status, 200)
+        self.assertEqual(body, "0101\tCafé  \n0102\tSecond\n")
+        self.assertNotIn(password, body)
+        rename_extension(self.state, "0102", "Updated")
+        remove_extension(self.state, "0101")
+        self.assertEqual(self.request(), (200, "0102\tUpdated\n"))
+        with patch("server.phonebook.list_extensions", side_effect=sqlite3.OperationalError("locked")):
+            self.assertEqual(self.request()[0], 500)
+
+    def test_lan_directory_cannot_access_administration_routes(self) -> None:
+        for path in ("/", "/status", "/add", "/rename", "/remove"):
+            self.assertEqual(self.request(path=path)[0], 404)
+        self.assertEqual(self.request("POST", "/add")[0], 501)
+        self.assertEqual(list_extensions(self.state), [])
 
 
 class WebTests(unittest.TestCase):
@@ -85,7 +130,8 @@ class WebTests(unittest.TestCase):
         with database(self.state) as connection:
             password = connection.execute("SELECT password FROM ps_auths").fetchone()[0]
         self.assertIn(password, page)
-        self.assertNotIn(password, self.request("GET", "/")[1])
+        self.assertIn(f"<code>{password}</code>", self.request("GET", "/")[1])
+        self.assertIn("Show password", self.request("GET", "/")[1])
         fields["name"] = "Workshop"
         self.assertEqual(self.request("POST", "/rename", fields)[0], 200)
         with database(self.state) as connection:
@@ -112,13 +158,13 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/add", fields)[0], 400)
         self.assertEqual(list_extensions(self.state), [])
 
-    def test_live_state_page_and_api_without_exposing_passwords(self) -> None:
+    def test_passwords_are_available_only_in_admin_page_not_status_api(self) -> None:
         password = add_extension(self.state, "0101", "Workshop")
         self.states.return_value = {"0101": "Ringing"}
         status, page = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn('data-phone-state="0101">Ringing', page)
-        self.assertNotIn(password, page)
+        self.assertIn(f"<code>{password}</code>", page)
         self.assertIn("setTimeout(updateStates,5000)", page)
         status, data = self.request("GET", "/status")
         self.assertEqual(status, 200)

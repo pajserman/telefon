@@ -2,8 +2,12 @@
 
 #include <pjsua-lib/pjsua.h>
 #include <pjmedia/tonegen.h>
+#include <pjlib-util/http_client.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#define PHONEBOOK_LIMIT (4 * 1024 * 1024)
 
 static struct {
     struct phone_options options;
@@ -17,6 +21,12 @@ static struct {
     bool ready;
     bool media_connected;
     bool stopping;
+    pj_pool_t *directory_pool;
+    pj_http_req *directory_request;
+    char *directory_body;
+    size_t directory_size;
+    size_t directory_capacity;
+    bool directory_done;
 } phone;
 
 static void emit(enum phone_event event, int code, const char *detail)
@@ -45,6 +55,162 @@ static bool valid_number(const char *number)
         if (number[i] < '0' || number[i] > '9')
             return false;
     return true;
+}
+
+static void directory_cleanup(void)
+{
+    if (phone.directory_request != NULL)
+        pj_http_req_destroy(phone.directory_request);
+    if (phone.directory_pool != NULL)
+        pj_pool_release(phone.directory_pool);
+    free(phone.directory_body);
+    phone.directory_request = NULL;
+    phone.directory_pool = NULL;
+    phone.directory_body = NULL;
+    phone.directory_size = phone.directory_capacity = 0;
+    phone.directory_done = false;
+}
+
+static void directory_fail(pj_http_req *request, const char *detail)
+{
+    emit(PHONE_ERROR, 0, detail);
+    pj_http_req_cancel(request, PJ_FALSE);
+    phone.directory_done = true;
+}
+
+static void directory_complete(pj_http_req *request, pj_status_t status, const pj_http_resp *response);
+
+static void directory_response(pj_http_req *request, const pj_http_resp *response)
+{
+    if (response->status_code != 200) {
+        char detail[100];
+        snprintf(detail, sizeof(detail), "phonebook server returned HTTP %u", response->status_code);
+        directory_fail(request, detail);
+        return;
+    }
+    bool correct_type = false;
+    for (unsigned i = 0; i < response->headers.count; ++i) {
+        const pj_http_header_elmt *header = &response->headers.header[i];
+        if (pj_stricmp2(&header->name, "Content-Type") == 0 &&
+            pj_stricmp2(&header->value, "text/tab-separated-values; charset=utf-8") == 0)
+            correct_type = true;
+    }
+    if (!correct_type || response->content_length < 0 ||
+        response->content_length > PHONEBOOK_LIMIT) {
+        directory_fail(request, "invalid or oversized phonebook response");
+        return;
+    }
+    // PJSIP may omit on_complete for a zero-length body. The headers finish it.
+    if (response->content_length == 0) {
+        directory_complete(request, PJ_SUCCESS, response);
+        pj_http_req_cancel(request, PJ_FALSE);
+    }
+}
+
+static void directory_data(pj_http_req *request, void *data, pj_size_t size)
+{
+    if (phone.directory_done)
+        return;
+    if (size > PHONEBOOK_LIMIT - phone.directory_size) {
+        directory_fail(request, "phonebook response is too large");
+        return;
+    }
+    size_t needed = phone.directory_size + size + 1;
+    if (needed > phone.directory_capacity) {
+        char *buffer = realloc(phone.directory_body, needed);
+        if (buffer == NULL) {
+            directory_fail(request, "cannot allocate phonebook buffer");
+            return;
+        }
+        phone.directory_body = buffer;
+        phone.directory_capacity = needed;
+    }
+    memcpy(phone.directory_body + phone.directory_size, data, size);
+    phone.directory_size += size;
+    phone.directory_body[phone.directory_size] = '\0';
+}
+
+static bool directory_valid(void)
+{
+    size_t offset = 0;
+    while (offset < phone.directory_size) {
+        if (phone.directory_size - offset < 7)
+            return false;
+        for (size_t i = 0; i < 4; ++i)
+            if (phone.directory_body[offset + i] < '0' || phone.directory_body[offset + i] > '9')
+                return false;
+        if (phone.directory_body[offset + 4] != '\t')
+            return false;
+        offset += 5;
+        size_t start = offset;
+        while (offset < phone.directory_size && phone.directory_body[offset] != '\n') {
+            unsigned char c = (unsigned char)phone.directory_body[offset++];
+            if (c < 32 || c == 127)
+                return false;
+        }
+        if (offset == start || offset == phone.directory_size)
+            return false;
+        ++offset;
+    }
+    return true;
+}
+
+static void directory_complete(pj_http_req *request, pj_status_t status, const pj_http_resp *response)
+{
+    (void)request;
+    if (phone.directory_done)
+        return;
+    phone.directory_done = true;
+    if (check(status, "fetch phonebook (check server TCP 8081)") != 0)
+        return;
+    if (response == NULL || response->status_code != 200 ||
+        response->content_length < 0 || (size_t)response->content_length != phone.directory_size ||
+        !directory_valid()) {
+        emit(PHONE_ERROR, 0, "invalid or truncated phonebook response");
+        return;
+    }
+    puts("Phonebook:");
+    if (phone.directory_size == 0)
+        puts("(no phones provisioned)");
+    else {
+        puts("Number\tName");
+        fwrite(phone.directory_body, 1, phone.directory_size, stdout);
+    }
+}
+
+int phone_list(void)
+{
+    if (phone.directory_done)
+        directory_cleanup();
+    if (phone.directory_request != NULL) {
+        emit(PHONE_ERROR, 0, "phonebook request is already in progress");
+        return -1;
+    }
+    phone.directory_pool = pjsua_pool_create("phonebook", 1024, 1024);
+    if (phone.directory_pool == NULL) {
+        emit(PHONE_ERROR, 0, "cannot allocate phonebook request");
+        return -1;
+    }
+    char url_buffer[320];
+    snprintf(url_buffer, sizeof(url_buffer), "http://%s:8081/phonebook", phone.options.server);
+    pj_str_t url = pj_str(url_buffer);
+    pj_http_req_param parameters;
+    pj_http_req_param_default(&parameters);
+    parameters.timeout.sec = 5;
+    parameters.timeout.msec = 0;
+    pj_http_req_callback callbacks = {0};
+    callbacks.on_response = directory_response;
+    callbacks.on_data_read = directory_data;
+    callbacks.on_complete = directory_complete;
+    pjsip_endpoint *endpoint = pjsua_get_pjsip_endpt();
+    if (check(pj_http_req_create(phone.directory_pool, &url,
+            pjsip_endpt_get_timer_heap(endpoint), pjsip_endpt_get_ioqueue(endpoint),
+            &parameters, &callbacks, &phone.directory_request), "create phonebook request") != 0 ||
+        check(pj_http_req_start(phone.directory_request), "fetch phonebook (check server TCP 8081)") != 0) {
+        directory_cleanup();
+        return -1;
+    }
+    return 0;
 }
 
 static void connect_audio(pjsua_call_id call)
@@ -238,6 +404,8 @@ int phone_start(const struct phone_options *options)
 int phone_poll(unsigned timeout_ms)
 {
     int result = pjsua_handle_events(timeout_ms);
+    if (phone.directory_done)
+        directory_cleanup();
     if (result < 0)
         return check(-result, "process SIP events");
     return 0;
@@ -306,6 +474,7 @@ void phone_stop(void)
     if (!phone.created)
         return;
     phone.stopping = true;
+    directory_cleanup();
     pjsua_call_hangup_all();
     if (phone.recorder != PJSUA_INVALID_ID)
         check(pjsua_recorder_destroy(phone.recorder), "close WAV recording");

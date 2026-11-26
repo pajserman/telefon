@@ -11,7 +11,7 @@ import subprocess
 import sys
 from urllib.parse import parse_qs
 
-from server.admin import add_extension, list_extensions, remove_extension, rename_extension
+from server.admin import add_extension, database, list_extensions, remove_extension, rename_extension
 
 
 def phone_states(state: Path) -> dict[str, str]:
@@ -63,10 +63,24 @@ def create_server(state: Path, port: int = 8080, bind: str = "127.0.0.1") -> Thr
         def page(self, status: int = 200, message: str = "") -> None:
             rows = []
             states, status_error = self.snapshot()
+            with database(state) as connection:
+                passwords = {
+                    row["id"]: row["password"]
+                    for row in connection.execute(
+                        "SELECT ps_endpoints.id, ps_auths.password FROM ps_endpoints "
+                        "JOIN ps_auths ON ps_auths.id = ps_endpoints.auth"
+                    )
+                }
             hidden = f'<input type="hidden" name="token" value="{token}">'
             for item in list_extensions(state):
                 number = escape(item["number"], quote=True)
                 name = escape(item["name"], quote=True)
+                password = passwords.get(item["number"])
+                password_cell = (
+                    '<details><summary>Show password</summary>'
+                    f'<code>{escape(password)}</code></details>'
+                    if password is not None else "Account credentials unavailable"
+                )
                 rows.append(
                     f'<tr><td>{number}</td><td data-phone-state="{number}">'
                     f'{escape(states.get(item["number"], "Unknown"))}</td>'
@@ -74,6 +88,7 @@ def create_server(state: Path, port: int = 8080, bind: str = "127.0.0.1") -> Thr
                     f'{hidden}<input type="hidden" name="number" value="{number}">'
                     f'<input aria-label="Name for {number}" name="name" value="{name}" '
                     'required maxlength="80"><button>Save name</button></form></td>'
+                    f'<td>{password_cell}</td>'
                     f'<td><form method="post" action="/remove">{hidden}'
                     f'<input type="hidden" name="number" value="{number}">'
                     '<label><input type="checkbox" name="confirm" value="yes" required>'
@@ -91,10 +106,13 @@ def create_server(state: Path, port: int = 8080, bind: str = "127.0.0.1") -> Thr
                 'unregistered or unreachable; Unknown means status is not available. '
                 'Name changes preserve passwords. Removed accounts cannot register again; '
                 'existing calls may finish.</p>'
+                '<p>Passwords are available here to local administrators. '
+                'Use Show password for an account; keep them private.</p>'
                 f'<pre role="status">{escape(message)}</pre>'
                 f'<p id="live-status-error" role="status">{escape(status_error)}</p>'
                 '<table><caption>Phone accounts</caption><thead><tr>'
-                '<th>Number</th><th>State</th><th>Name</th><th>Remove</th></tr></thead><tbody>'
+                '<th>Number</th><th>State</th><th>Name</th><th>Password</th><th>Remove</th>'
+                '</tr></thead><tbody>'
                 + "".join(rows) +
                 '</tbody></table><h2>Add a phone</h2>'
                 f'<form method="post" action="/add">{hidden}'
@@ -102,8 +120,8 @@ def create_server(state: Path, port: int = 8080, bind: str = "127.0.0.1") -> Thr
                 'maxlength="4" placeholder="0101" required></label>'
                 '<label>Name <input name="name" maxlength="80" required></label>'
                 '<button>Add account</button></form>'
-                '<p>A new password is displayed only in the creation response. '
-                'Save it privately.</p></main>'
+                '<p>New passwords appear in the creation response and can also be '
+                'revealed in the account table. Keep them private.</p></main>'
                 f'<script nonce="{token}">'
                 'async function updateStates(){'
                 'const cells=document.querySelectorAll("[data-phone-state]");'

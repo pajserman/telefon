@@ -31,5 +31,6 @@ int phone_answer(void);
 int phone_decline(void);
 int phone_hangup(void);
 void phone_stop(void);
+int phone_list(void);
 
 #endif

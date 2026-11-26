@@ -117,7 +117,7 @@ static void usage(const char *name)
     fprintf(stderr,
         "Usage: %s --server HOST --number NNNN [--password-file FILE]\n"
         "       [--null-audio [--tone HZ] [--record FILE.wav]]\n"
-        "Commands: dial NNNN, answer, decline, hangup, quit\n", name);
+        "Commands: list, dial NNNN, answer, decline, hangup, quit\n", name);
 }
 
 int main(int argc, char **argv)
@@ -182,7 +182,7 @@ int main(int argc, char **argv)
         phone_stop();
         return 1;
     }
-    puts("Commands: dial NNNN, answer, decline, hangup, quit");
+    puts("Commands: list, dial NNNN, answer, decline, hangup, quit");
     int exit_code = 0;
     while (!stopping) {
         if (phone_poll(20) != 0) {
@@ -230,8 +230,10 @@ int main(int argc, char **argv)
             phone_decline();
         else if (strcmp(command, "hangup") == 0)
             phone_hangup();
+        else if (strcmp(command, "list") == 0)
+            phone_list();
         else
-            fputs("Unknown command. Use dial NNNN, answer, decline, hangup, or quit.\n", stderr);
+            fputs("Unknown command. Use list, dial NNNN, answer, decline, hangup, or quit.\n", stderr);
     }
     phone_stop();
     volatile char *secret = password;

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import string
 import sys
 from collections.abc import Iterator
 
@@ -116,7 +117,7 @@ def rename_extension(state: Path, number: str, name: str) -> None:
 def add_extension(state: Path, number: str, name: str) -> str:
     validate_number(number)
     name = validate_name(name)
-    password = secrets.token_urlsafe(24)
+    password = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32))
     identity = f"{number}-{secrets.token_hex(8)}"
     with database(state) as connection, connection:
         if connection.execute("SELECT 1 FROM ps_endpoints WHERE id = ?", (number,)).fetchone():
@@ -190,6 +191,8 @@ def main() -> int:
     web = commands.add_parser("web", help="Run local browser administration")
     web.add_argument("--port", type=int, default=8080)
     web.add_argument("--bind", choices=("127.0.0.1", "0.0.0.0"), default="127.0.0.1")
+    phonebook = commands.add_parser("phonebook", help="Serve the read-only LAN phonebook")
+    phonebook.add_argument("--port", type=int, default=8081)
     args = parser.parse_args()
     try:
         if args.command == "init":
@@ -217,6 +220,9 @@ def main() -> int:
         elif args.command == "web":
             from server.web import serve
             serve(args.state, args.port, args.bind)
+        elif args.command == "phonebook":
+            from server.phonebook import serve
+            serve(args.state, args.port)
     except (OSError, sqlite3.Error, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

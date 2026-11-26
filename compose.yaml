@@ -19,5 +19,15 @@ services:
     volumes:
       - telefon-data:/var/lib/telefon
 
+  phonebook:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    command: ["phonebook"]
+    ports:
+      - "8081:8081"
+    volumes:
+      - telefon-data:/var/lib/telefon
+
 volumes:
   telefon-data:

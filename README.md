@@ -13,6 +13,7 @@ Real ESP32 audio, the rotary dial, and the hook switch are future work.
 | Asterisk server | Registers phones, routes calls, and relays audio | Server computer, in Docker |
 | SQLite database | Stores phone accounts, credentials, and registrations | Persistent Docker volume |
 | Python web interface | Adds/removes accounts, edits names, and shows live phone state | Server computer, in Docker |
+| Python phonebook service | Shares phone numbers and names with desktop clients | Server computer, in Docker |
 | C/PJSIP client | Uses your microphone and speakers to make and receive calls | Each client computer |
 | ESP32 test client | Proves calls work over Wi-Fi; audio is mocked | ESP32 DevKit v1 |
 
@@ -44,13 +45,14 @@ Allow these ports through the server firewall **from your LAN only**:
 | UDP 5060 | SIP registration and call signaling |
 | UDP 10000-10199 | Call audio |
 | TCP 8080, localhost only | Web administration; not exposed to the LAN |
+| TCP 8081 | Read-only phonebook for desktop clients |
 
 ## 1. Set up the server
 
-On the **server computer**, build the two services:
+On the **server computer**, build the three services:
 
 ```sh
-docker compose build server web
+docker compose build server web phonebook
 ```
 
 Initialize the database and configuration:
@@ -71,13 +73,15 @@ docker compose run --rm server add 0102 --name "Phone B"
 ```
 
 Each command prints a generated password. **Save the password for each number
-privately**; existing passwords cannot be viewed in the web interface.
+privately**; use **Show password** in the web interface if you need to retrieve one.
+New passwords contain 32 random ASCII letters and digits only (no `-` or `_`).
+Existing account passwords are not changed by updates.
 Numbers must contain exactly four digits, including leading zeros.
 
-Start the telephone server and web interface in the background:
+Start the telephone server, web interface, and phonebook in the background:
 
 ```sh
-docker compose up -d server web
+docker compose up -d server web phonebook
 ```
 
 If your server is already initialized, skip initialization and account creation.
@@ -85,13 +89,13 @@ Use the existing accounts; do not delete the volume just to restart.
 
 ## 2. Check the server and open the web interface
 
-Check both containers:
+Check all three containers:
 
 ```sh
 docker compose ps -a
 ```
 
-Both `server` and `web` should show **Up**. A message saying a container
+`server`, `web`, and `phonebook` should show **Up**. A message saying a container
 "Started" does not guarantee that the application stayed running.
 
 Confirm that Asterisk is responding:
@@ -103,7 +107,9 @@ docker compose exec server asterisk -C /var/lib/telefon/etc/asterisk.conf -rx "c
 Open **http://localhost:8080** in a browser **on the server computer**.
 You can add accounts, save new display names, and remove accounts after confirming.
 Numbers cannot be edited; remove and recreate an account to change its number.
-New passwords appear in the creation response, so save them before leaving the page.
+New passwords appear in the creation response. Existing passwords can be revealed
+with **Show password** in each account's Password column. Credentials are only
+included in the local administration page, never in the LAN phonebook or status API.
 Adding or removing accounts does not require a server restart.
 
 The **State** column updates every 5 seconds without clearing unsaved form input:
@@ -176,6 +182,7 @@ Use a different number for each client; each number allows one registration.
 In Phone A's terminal:
 
 ```text
+list
 dial 0102
 ```
 
@@ -189,6 +196,7 @@ Talk, then type `hangup` in either terminal to end the call.
 
 | Client command | Action |
 | --- | --- |
+| `list` | Fetch the current phonebook (numbers and display names) |
 | `dial 0102` | Call another four-digit number |
 | `answer` | Accept an incoming call |
 | `decline` | Reject an incoming call |
@@ -196,6 +204,27 @@ Talk, then type `hangup` in either terminal to end the call.
 | `quit` | Close the client |
 
 Each client supports one call at a time.
+
+The desktop `list` command fetches the current accounts from the server on
+TCP 8081, including offline phones. It does not expose passwords or live call
+state and does not interrupt SIP processing. Names edited in the web interface
+appear on the next `list`. An empty phonebook is shown explicitly.
+
+On an existing installation, enable this command with:
+
+```sh
+docker compose up -d --build phonebook
+make -C client
+```
+
+Then restart the desktop clients. The read-only service has no login on this
+trusted-LAN setup: anyone who can reach TCP 8081 can read numbers and names,
+but cannot edit accounts or access administration. Keep TCP 8081 restricted
+to your LAN. The browser administration interface remains localhost-only.
+The ESP32 serial client does not yet support `list`.
+
+If `list` reports a connection error, check `docker compose ps -a phonebook`,
+`docker compose logs --tail=50 phonebook`, and the server firewall's TCP 8081 rule.
 
 ## 5. Optional: ESP32 test client
 
@@ -295,10 +324,10 @@ If logs say it is already initialized, keep the existing data and skip `init`.
 Restart without deleting data:
 
 ```sh
-docker compose restart server web
+docker compose restart server web phonebook
 ```
 
-Stop both services while keeping data:
+Stop services while keeping data:
 
 ```sh
 docker compose down
@@ -307,17 +336,17 @@ docker compose down
 Start them again:
 
 ```sh
-docker compose up -d server web
+docker compose up -d server web phonebook
 ```
 
 After changing code or pulling an update, rebuild the images. For updates that
 change server configuration, back up first, then:
 
 ```sh
-docker compose stop server web
-docker compose build server web
+docker compose stop server web phonebook
+docker compose build server web phonebook
 docker compose run --rm server configure
-docker compose up -d server web
+docker compose up -d server web phonebook
 ```
 
 `configure` preserves accounts and passwords, regenerates configuration, and
@@ -333,7 +362,7 @@ then start it again. Use the new IP in client commands too.
 ## Data and backups
 
 Data lives in the Compose **`telefon-data` volume**, usually named
-`telefon_telefon-data`, not in your checkout. Both services mount it at
+`telefon_telefon-data`, not in your checkout. All three services mount it at
 `/var/lib/telefon`. It contains `telefon.sqlite3`, generated configuration under
 `etc/`, and runtime/log directories.
 
@@ -395,6 +424,8 @@ python3 -m server.admin serve
 ```
 
 In another terminal, start the web interface with `python3 -m server.admin web`.
+For the desktop `list` command, also run `python3 -m server.admin phonebook`
+in a separate terminal (TCP 8081, read-only LAN access).
 Adjust the module directory for your installation. Native state defaults to
 [server/var/](./server/var/); place `--state /absolute/path` before the subcommand
 to use another directory. Run administration as the same OS user as Asterisk.

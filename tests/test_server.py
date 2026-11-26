@@ -41,6 +41,21 @@ class ProvisioningTests(unittest.TestCase):
             for table in ("ps_endpoints", "ps_auths", "ps_aors", "extensions"):
                 self.assertEqual(connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 1)
 
+    def test_passwords_are_copyable_alphanumeric_and_existing_credentials_are_preserved(self) -> None:
+        legacy_password = "existing_password-with-symbols"
+        # Force the previous generator's problematic output for a deterministic regression.
+        with patch("server.admin.secrets.token_urlsafe", return_value=legacy_password):
+            password = add_extension(self.state, "0101", "Workshop")
+        self.assertRegex(password, r"\A[A-Za-z0-9]{32}\Z")
+        with database(self.state) as connection, connection:
+            self.assertEqual(connection.execute("SELECT password FROM ps_auths").fetchone()[0], password)
+            connection.execute("UPDATE ps_auths SET password = ?", (legacy_password,))
+        configure(self.state)
+        with database(self.state) as connection:
+            self.assertEqual(
+                connection.execute("SELECT password FROM ps_auths").fetchone()[0], legacy_password
+            )
+
     def test_insert_failure_rolls_back_auth_and_aor(self) -> None:
         with database(self.state) as connection, connection:
             connection.execute(
