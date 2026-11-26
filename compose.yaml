@@ -1,0 +1,23 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    ports:
+      - "5060:5060/udp"
+      - "10000-10199:10000-10199/udp"
+    volumes:
+      - telefon-data:/var/lib/telefon
+
+  web:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    command: ["web", "--bind", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - telefon-data:/var/lib/telefon
+
+volumes:
+  telefon-data:

@@ -1,0 +1,5 @@
+.git
+server/var
+client/build
+esp32
+**/__pycache__

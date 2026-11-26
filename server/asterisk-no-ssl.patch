@@ -1,0 +1,11 @@
+--- a/res/res_pjsip/config_transport.c
++++ b/res/res_pjsip/config_transport.c
+@@ -787,7 +787,7 @@
+ 		res = PJ_SUCCESS;
+ 	} else if (!transport->allow_reload && perm_state) {
+ 		/* We inherit the transport from perm state, untouched */
+-#ifdef HAVE_PJSIP_TLS_TRANSPORT_RESTART
++#if defined(HAVE_PJSIP_TLS_TRANSPORT_RESTART) && defined(PJ_HAS_SSL_SOCK) && PJ_HAS_SSL_SOCK != 0
+ 		ast_log(LOG_NOTICE, "Transport '%s' is not fully reloadable, not reloading: protocol, bind, TLS (everything but certificate and private key if filename is unchanged), TCP, ToS, or CoS options.\n", transport_id);
+ 		/* If this is a TLS transport and the certificate or private key has changed, then restart the transport so it uses the new one */
+ 		if (transport->type == AST_TRANSPORT_TLS) {
