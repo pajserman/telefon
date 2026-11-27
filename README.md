@@ -21,6 +21,9 @@ Calls use **SIP/UDP and unencrypted RTP audio**. Passwords authenticate phones;
 they do not encrypt calls. Use this only on a trusted LAN, not the Internet.
 No certificate or SSL setup is needed.
 
+To build another compatible client without server source, give your developer
+or LLM the standalone [client implementation specification](client_spec.md).
+
 ## Before you start
 
 - Use **one server and two client instances** on the same LAN.
@@ -110,9 +113,13 @@ Numbers cannot be edited; remove and recreate an account to change its number.
 New passwords appear in the creation response. Existing passwords can be revealed
 with **Show password** in each account's Password column. Credentials are only
 included in the local administration page, never in the LAN phonebook or status API.
+Use **Hide password** to conceal it again; revealing a password does not resize
+the table or move the content below it. On narrow screens, scroll the account
+table horizontally.
 Adding or removing accounts does not require a server restart.
 
-The **State** column updates every 5 seconds without clearing unsaved form input:
+The **State** column uses colored badges with text labels and updates every
+5 seconds without clearing unsaved form input:
 
 | State | Meaning |
 | --- | --- |
@@ -150,6 +157,51 @@ make -C client
 
 If no compiler is installed, install Apple's command-line tools with
 `xcode-select --install`, then retry the build.
+
+### Native macOS window
+
+Build and open the GUI (macOS 10.15+):
+
+```sh
+make -C client gui
+open client/build/Telefon.app
+```
+
+Enter the server's LAN IP, your four-digit account number, and password, then
+click **Connect**. Allow microphone access when macOS asks. Wait for
+**Registered as …**, then enter a destination and click **Call**, or select a
+phonebook entry and double-click it to call. Incoming calls enable **Answer**
+and **Decline**; **Hang up** ends the current call.
+
+The phonebook loads automatically after registration. **Refresh phonebook**
+fetches updated numbers and names from the same read-only TCP 8081 service as
+the terminal `list` command. If it fails, calls can still work; check the
+phonebook service and use Refresh to retry.
+
+**Disconnect** unregisters the phone and ends any call. Passwords are not saved
+and are cleared on disconnect. The app uses the same C/PJSIP call and audio
+engine as the terminal client; its native macOS UI is a small Objective-C/AppKit
+frontend, with no extra GUI packages.
+
+For two windows on one Mac, launch a second process and log in with a different
+number:
+
+```sh
+open -n client/build/Telefon.app
+```
+
+Use System Settings → Privacy & Security → Microphone to enable **Telefon**
+if access was denied. GUI microphone permission is separate from your terminal
+app's permission. This locally built app is ad-hoc signed, not notarized for
+distribution; rebuild it after changing source or dependencies.
+
+For GUI tests without microphone or network access:
+
+```sh
+make -C client test-gui
+```
+
+### Terminal client
 
 On Phone A's computer:
 

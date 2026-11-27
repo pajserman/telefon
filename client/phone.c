@@ -169,6 +169,11 @@ static void directory_complete(pj_http_req *request, pj_status_t status, const p
         emit(PHONE_ERROR, 0, "invalid or truncated phonebook response");
         return;
     }
+    if (phone.options.on_phonebook != NULL) {
+        phone.options.on_phonebook(phone.directory_body != NULL ? phone.directory_body : "",
+                                   phone.directory_size);
+        return;
+    }
     puts("Phonebook:");
     if (phone.directory_size == 0)
         puts("(no phones provisioned)");

@@ -130,7 +130,7 @@ class WebTests(unittest.TestCase):
         with database(self.state) as connection:
             password = connection.execute("SELECT password FROM ps_auths").fetchone()[0]
         self.assertIn(password, page)
-        self.assertIn(f"<code>{password}</code>", self.request("GET", "/")[1])
+        self.assertIn(f'aria-hidden="true">{password}</code>', self.request("GET", "/")[1])
         self.assertIn("Show password", self.request("GET", "/")[1])
         fields["name"] = "Workshop"
         self.assertEqual(self.request("POST", "/rename", fields)[0], 200)
@@ -164,7 +164,9 @@ class WebTests(unittest.TestCase):
         status, page = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn('data-phone-state="0101">Ringing', page)
-        self.assertIn(f"<code>{password}</code>", page)
+        self.assertIn(f'aria-hidden="true">{password}</code>', page)
+        self.assertIn('data-state="Ringing" data-phone-state="0101"', page)
+        self.assertIn('aria-expanded="false" aria-controls="password-0101"', page)
         self.assertIn("setTimeout(updateStates,5000)", page)
         status, data = self.request("GET", "/status")
         self.assertEqual(status, 200)
