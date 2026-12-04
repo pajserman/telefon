@@ -14,9 +14,15 @@
 #define TELEFON_PASSWORD "paste-the-generated-password-here"
 
 // Optional settings.
+#define TELEFON_AUTO_ANSWER true
 #define TELEFON_SIP_PORT 5060
 #define TELEFON_RTP_PORT 40000
 // Mock microphone: test tone frequency in Hz sent during calls, or 0 for silence.
 #define TELEFON_TEST_TONE_HZ 440
+
+// Optional standalone DAC-test wiring; not used by the normal phone firmware.
+#define TELEFON_DAC_BCK 26
+#define TELEFON_DAC_LCK 25
+#define TELEFON_DAC_DIN 22
 
 #endif

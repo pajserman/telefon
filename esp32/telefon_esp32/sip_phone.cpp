@@ -766,7 +766,9 @@ void SipPhone::onInvite(const SipMessage& message) {
   platform_.sendSip(response(headers, 100, "Trying", std::string(), std::string(), std::string()));
   lastInviteResponse_ = response(headers, 180, "Ringing", localTag_, contactHeader(), std::string());
   platform_.sendSip(lastInviteResponse_);
-  emit(PhoneEvent::Incoming, 180, "from " + userOf(headers.from) + "; use answer or decline");
+  emit(PhoneEvent::Incoming, 180, "from " + userOf(headers.from) +
+       (config_.autoAnswer ? "; answering automatically" : "; use answer or decline"));
+  if (config_.autoAnswer) answer();
 }
 
 void SipPhone::onAck(const SipMessage& message) {

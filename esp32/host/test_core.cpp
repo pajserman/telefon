@@ -28,13 +28,15 @@ class FakePlatform : public telefon::PhonePlatform {
  public:
   std::vector<std::string> sip;
   std::vector<std::string> rtpHosts;
+  std::vector<std::vector<uint8_t> > rtpPackets;
   std::vector<Event> events;
   uint32_t time = 1000;
   uint32_t counter = 0;
 
   void sendSip(const std::string& message) override { sip.push_back(message); }
-  void sendRtp(const std::string& host, uint16_t port, const uint8_t*, size_t length) override {
+  void sendRtp(const std::string& host, uint16_t port, const uint8_t* data, size_t length) override {
     rtpHosts.push_back(host + ":" + std::to_string(port) + "/" + std::to_string(length));
+    rtpPackets.push_back(std::vector<uint8_t>(data, data + length));
   }
   uint32_t milliseconds() override { return time; }
   uint32_t randomNumber() override { return 0x12345678u + counter++ * 0x9e3779b9u; }
@@ -243,6 +245,49 @@ void testIncomingCallAnswerMediaAndRemoteHangup() {
   CHECK(!phone.media().active);
 }
 
+void testAutoAnswerAndContinuousTone() {
+  FakePlatform platform;
+  telefon::PhoneConfig settings = config();
+  settings.autoAnswer = true;
+  telefon::SipPhone phone(platform, settings);
+  registerPhone(platform, phone);
+  deliver(phone, invite("automatic"));
+  std::string ok = platform.sip.back();
+  CHECK(firstLine(ok) == "SIP/2.0 200 OK");
+  CHECK(!phone.media().active);  // Media starts only after the caller's ACK.
+  deliver(phone, invite("automatic"));
+  CHECK(platform.sip.back() == ok);
+  deliver(phone, invite("second"));
+  CHECK(firstLine(platform.sip.back()) == "SIP/2.0 486 Busy Here");
+  std::string tag = header(ok, "To").substr(header(ok, "To").find(";tag=") + 5);
+  deliver(phone, inDialog("ACK", "automatic", tag, "1"));
+  for (int i = 0; i < 50; ++i) {
+    phone.poll();
+    platform.time += 20;
+  }
+  CHECK(platform.rtpPackets.size() == 50);
+  unsigned risingCrossings = 0;
+  bool wasNegative = false;
+  for (const auto& packet : platform.rtpPackets) {
+    CHECK(packet.size() == 172);
+    CHECK((packet[1] & 0x7f) == 0);  // PCMU payload type.
+    for (size_t i = 12; i < packet.size(); ++i) {
+      bool negative = (packet[i] & 0x80) == 0;
+      if (wasNegative && !negative) ++risingCrossings;
+      wasNegative = negative;
+    }
+  }
+  CHECK(risingCrossings >= 439 && risingCrossings <= 440);
+  deliver(phone, inDialog("BYE", "automatic", tag, "2"));
+  CHECK(!phone.media().active);
+  size_t packets = platform.rtpPackets.size();
+  platform.time += 100;
+  phone.poll();
+  CHECK(platform.rtpPackets.size() == packets);
+  deliver(phone, invite("next"));
+  CHECK(firstLine(platform.sip.back()) == "SIP/2.0 200 OK");
+}
+
 void testBusyCancelAndOptions() {
   FakePlatform platform;
   telefon::SipPhone phone(platform, config());
@@ -346,6 +391,7 @@ int main() {
   testRegistrationAnswersDigestChallenge();
   testRegistrationTimesOutAndRetries();
   testIncomingCallAnswerMediaAndRemoteHangup();
+  testAutoAnswerAndContinuousTone();
   testBusyCancelAndOptions();
   testOutgoingCallWithChallengeAndLocalHangup();
   testCancelOutgoingCall();

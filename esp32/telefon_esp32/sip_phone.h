@@ -42,6 +42,7 @@ struct PhoneConfig {
   uint16_t sipPort = 5060;
   uint16_t rtpPort = 40000;
   unsigned toneHz = 440;  // 0 sends silence
+  bool autoAnswer = false;
 };
 
 struct MediaStats {

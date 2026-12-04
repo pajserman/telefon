@@ -284,6 +284,8 @@ If `list` reports a connection error, check `docker compose ps -a phonebook`,
 phone controlled from the serial monitor. It uses the same server and commands.
 Audio is mocked: during a call it sends a **440 Hz test tone** (heard on the
 desktop client) and counts received audio packets instead of playing them.
+Incoming calls are answered automatically; the tone continues until either
+side hangs up. A second call while busy is rejected.
 No microphone, speaker, or DAC wiring is needed.
 
 1. Create an account for the ESP32 in the web interface, for example **0103**,
@@ -313,13 +315,12 @@ No microphone, speaker, or DAC wiring is needed.
    with line ending set to **Newline**.
 
 After boot, the monitor shows `wifi connected` and then
-`registration ready code=200 ready`. Type the same commands as the desktop
-client, plus `status` and `help`:
+`registration ready code=200 ready`. Call its number from another phone: it
+answers automatically and sends the test tone. Outgoing calls and serial
+controls are still available, plus `status` and `help`:
 
 ```text
 dial 0101
-answer
-decline
 hangup
 status
 ```

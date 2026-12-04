@@ -4,9 +4,12 @@ CXXFLAGS ?= -O2 -g
 WARNINGS = -std=c++11 -Wall -Wextra -Wpedantic -Werror
 CORE = ../telefon_esp32/sip_phone.cpp ../telefon_esp32/md5.cpp
 HEADERS = ../telefon_esp32/sip_phone.h ../telefon_esp32/md5.h
+SERVICE = ../telefon_esp32/phone_service.cpp ../telefon_esp32/serial_console.cpp
+SERVICE_HEADERS = ../telefon_esp32/phone_service.h ../telefon_esp32/serial_console.h
+FAKES = fakes/Arduino.h fakes/WiFi.h fakes/WiFiUdp.h fakes/esp_system.h
 
 .PHONY: all test clean
-all: build/telefon-sim build/test-core
+all: build/telefon-sim build/test-core build/test-service build/test-dac
 
 build/telefon-sim: sim.cpp $(CORE) $(HEADERS)
 	@mkdir -p build
@@ -16,8 +19,18 @@ build/test-core: test_core.cpp $(CORE) $(HEADERS)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(WARNINGS) test_core.cpp $(CORE) -o $@
 
-test: build/test-core
+build/test-service: test_service.cpp $(SERVICE) $(CORE) $(HEADERS) $(SERVICE_HEADERS) $(FAKES)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $(WARNINGS) -I fakes test_service.cpp $(SERVICE) $(CORE) -o $@
+
+build/test-dac: test_dac.cpp ../telefon_esp32/dac_test.cpp ../telefon_esp32/dac_test.h fakes/Arduino.h fakes/driver/i2s.h
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $(WARNINGS) -I fakes test_dac.cpp ../telefon_esp32/dac_test.cpp -o $@
+
+test: build/test-core build/test-service build/test-dac
 	./build/test-core
+	./build/test-service
+	./build/test-dac
 
 clean:
 	rm -rf build
