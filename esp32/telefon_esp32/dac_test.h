@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "i2s_output.h"
 
 namespace telefon {
 
@@ -15,6 +16,7 @@ class DacTest {
 
  private:
   bool active_ = false;
+  I2sOutput output_;
   uint32_t phase_ = 0;
   int32_t samples_[128 * 2];
   size_t offset_ = sizeof(samples_);

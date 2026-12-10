@@ -921,7 +921,27 @@ void SipPhone::sendFrame() {
 }
 
 void SipPhone::receiveRtp(const uint8_t* data, size_t length) {
-  if (mediaActive_ && length >= 12 && (data[0] >> 6) == 2) ++received_;
+  if (!mediaActive_ || length < 12 || (data[0] >> 6) != 2 || (data[1] & 0x7f) != 0) return;
+  size_t offset = 12 + (data[0] & 0x0f) * 4;
+  if (offset > length) return;
+  if (data[0] & 0x10) {
+    if (length - offset < 4) return;
+    size_t extension = 4 + ((size_t(data[offset + 2]) << 8) | data[offset + 3]) * 4;
+    if (extension > length - offset) return;
+    offset += extension;
+  }
+  size_t end = length;
+  if (data[0] & 0x20) {
+    size_t padding = data[length - 1];
+    if (!padding || padding > length - offset) return;
+    end -= padding;
+  }
+  if (end <= offset || end - offset > 320) return;
+  uint16_t sequence = static_cast<uint16_t>((uint16_t(data[2]) << 8) | data[3]);
+  uint32_t timestamp = (uint32_t(data[4]) << 24) | (uint32_t(data[5]) << 16) |
+                       (uint32_t(data[6]) << 8) | data[7];
+  ++received_;
+  platform_.receivePcmu(data + offset, end - offset, sequence, timestamp);
 }
 
 void SipPhone::resetCall() {

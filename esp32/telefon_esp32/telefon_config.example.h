@@ -20,7 +20,7 @@
 // Mock microphone: test tone frequency in Hz sent during calls, or 0 for silence.
 #define TELEFON_TEST_TONE_HZ 440
 
-// Optional standalone DAC-test wiring; not used by the normal phone firmware.
+// I2S DAC output wiring, shared by normal call playback and the standalone test.
 #define TELEFON_DAC_BCK 26
 #define TELEFON_DAC_LCK 25
 #define TELEFON_DAC_DIN 22

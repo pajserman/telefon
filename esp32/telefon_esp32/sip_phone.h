@@ -1,7 +1,8 @@
 #ifndef TELEFON_SIP_PHONE_H
 #define TELEFON_SIP_PHONE_H
 
-// Minimal SIP/UDP phone with mocked RTP audio. It has no Arduino dependencies so
+// Minimal SIP/UDP phone with mock transmit audio and optional PCMU receive output.
+// It has no Arduino dependencies so
 // the same code runs on the ESP32 and in the host test harness.
 
 #include <cstddef>
@@ -33,6 +34,8 @@ class PhonePlatform {
   virtual uint32_t milliseconds() = 0;
   virtual uint32_t randomNumber() = 0;
   virtual void event(PhoneEvent event, int code, const std::string& detail) = 0;
+  // Payload is valid only during the callback; adapters without audio may ignore it.
+  virtual void receivePcmu(const uint8_t*, size_t, uint16_t, uint32_t) {}
 };
 
 struct PhoneConfig {

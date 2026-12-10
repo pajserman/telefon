@@ -3,7 +3,8 @@
 This firmware turns an **ESP32 DevKit v1 / ESP32 Dev Module** into a Wi-Fi
 phone controlled through USB serial. Incoming calls are answered automatically.
 During calls it sends a continuous **440 Hz test tone** to the other phone.
-Received audio is counted, not played; no microphone or speaker wiring is needed.
+Received call audio is decoded and played through an external **PCM510x I2S
+DAC**. Microphone input is still mocked; no microphone is captured.
 
 Flashing, Wi-Fi registration, automatic answering, and bidirectional RTP have
 been tested on a physical ESP32-D0WD-V3 with a CP2102 USB adapter.
@@ -135,8 +136,9 @@ missed startup output.
 Expected output includes:
 
 ```text
-Telefon ESP32 test client (mock audio)
+Telefon ESP32 client (DAC receive audio, mock microphone)
 auto-answer enabled; sending 440 Hz test tone during calls
+Call audio: PCMU -> I2S stereo 48000 Hz; BCK=26 LCK=25 DIN=22
 connecting to wifi your-wifi-name
 wifi connected ip=...; registering 0101 with ...
 registration ready code=200 ready
@@ -177,20 +179,43 @@ Exit the PlatformIO monitor with **Ctrl+C**. This does not stop the firmware.
    media rtp sent=250 received=245
    ```
 
-5. Counters print approximately every five seconds. Both should increase when
-   the other client also sends audio. The ESP32 does not play received sound.
+5. Speak into the desktop microphone; the DAC should play the received call
+   audio. Use a powered speaker or headphone amplifier at low volume, not
+   passive headphones directly on the DAC's line output.
+   RTP counters and `DAC playback samples=... dropped=...` print approximately
+   every five seconds. Increasing sample counts confirm software playback
+   activity, not the physical analog signal.
 6. Hang up from either client. `status` should return to `call=idle` while
    registration stays ready.
 
-The tone is transmitted only during an established call, not continuously
-while idle. Set `TELEFON_TEST_TONE_HZ` to `0` and reflash to send silence instead.
+The outgoing tone is transmitted only during an established call, not continuously
+while idle. Set `TELEFON_TEST_TONE_HZ` to `0` and reflash to send silence instead;
+this does not disable received-call playback.
+
+### Received-call playback
+
+The normal phone build uses BCK GPIO 26, LCK GPIO 25, and DIN GPIO 22.
+Supply, SCK, mute, format, and analog output requirements are described below.
+Pin overrides in the local configuration apply to both builds.
+
+Playback validates RTP framing and PCMU payload type, decodes 8 kHz mu-law,
+and repeats each mono sample six times to feed both 48 kHz, 32-bit I2S channels.
+Output gain is one quarter of decoded full scale (approximately -12 dB).
+A bounded 200 ms receive queue starts/restarts playback after buffering 40 ms.
+Missing audio up to 80 ms is replaced with silence; duplicates/late packets
+are discarded. Longer gaps/overflow flush the queue and log a resync.
+This is a simple LAN jitter buffer, not a fully adaptive internet audio engine.
+All I2S writes are nonblocking; call end/network loss clears queued playback.
+
+The ESP32 has been tested with two real calls delivering received PCMU into the
+hardware I2S playback path, including hangup and a subsequent call.
+That does not confirm audible analog output on a particular DAC/amplifier.
 
 ## Optional PCM510x DAC wiring test
 
 The separate `esp32-dac-test` build sends a continuous **local 440 Hz tone**
 to a PCM510x-style I2S DAC. It does not start Wi-Fi, register an account, handle
-calls, or play received RTP. The normal `esp32dev` phone build still counts
-received audio without playing it.
+calls, or play received RTP. Use the normal `esp32dev` build for call playback.
 
 | DAC signal | Default ESP32 pin |
 | --- | --- |
@@ -275,17 +300,19 @@ SIP and RTP are unencrypted. Keep the system on a trusted LAN or private VPN.
 ## Firmware structure and adding hardware controls
 
 The phone is one service in a cooperative application loop, not the whole
-application. No GPIO assignments, hook-switch logic, or rotary decoding have
-been implemented yet.
+application. Hook-switch GPIOs and rotary decoding have not been implemented;
+only the DAC pins are assigned.
 
 | Module | Responsibility |
 | --- | --- |
 | [telefon_esp32.ino](telefon_esp32/telefon_esp32.ino) | Application wiring: build configuration, initialize services, poll them |
 | [phone_service.h](telefon_esp32/phone_service.h) / [phone_service.cpp](telefon_esp32/phone_service.cpp) | ESP32 Wi-Fi connection, reconnects/address changes, UDP sockets, packet delivery, clock/random adapter |
-| [sip_phone.h](telefon_esp32/sip_phone.h) / [sip_phone.cpp](telefon_esp32/sip_phone.cpp) | Arduino-independent SIP state machine, high-level call controls, Digest, and mock RTP |
+| [sip_phone.h](telefon_esp32/sip_phone.h) / [sip_phone.cpp](telefon_esp32/sip_phone.cpp) | Arduino-independent SIP state machine, high-level call controls, Digest, RTP validation and PCMU receive callback |
 | [serial_console.h](telefon_esp32/serial_console.h) / [serial_console.cpp](telefon_esp32/serial_console.cpp) | Optional terminal input, event logging, status, and periodic media counters |
 | [md5.h](telefon_esp32/md5.h) / [md5.cpp](telefon_esp32/md5.cpp) | Digest hashing; no GPIO, Wi-Fi, or UI logic |
 | [dac_test.h](telefon_esp32/dac_test.h) / [dac_test.cpp](telefon_esp32/dac_test.cpp) | Standalone, nonblocking I2S tone diagnostic; separate from call audio |
+| [call_audio.h](telefon_esp32/call_audio.h) / [call_audio.cpp](telefon_esp32/call_audio.cpp) | PCMU decoding, bounded receive buffering, loss handling, and stereo call playback |
+| [i2s_output.h](telefon_esp32/i2s_output.h) / [i2s_output.cpp](telefon_esp32/i2s_output.cpp) | Shared nonblocking I2S driver used by either playback or the standalone diagnostic |
 | [host/](host/) | Simulator and tests; never uploaded |
 
 ### Public call controls
@@ -339,6 +366,7 @@ Once those modules exist, the application loop should follow this shape
 poll hook inputs and rotary decoder
 map newly decoded input events to phone.calls() actions
 phone.poll()
+audio.poll()
 console.poll()       # optional diagnostics
 yield briefly
 ```
@@ -367,10 +395,12 @@ mixing hardware policy into the protocol implementation.
 
 ### Phone events and optional console
 
-`PhoneService` takes an event-handler function at construction. The sketch
-currently supplies `telefon::SerialConsole::printEvent`. To add LEDs, ringing
-outputs, or another UI, replace that with an application function that records
-events and optionally forwards them to `printEvent`.
+`PhoneService` takes an event-handler function and an optional PCMU callback at
+construction. The sketch's event handler resets call audio on media start,
+call end, and registration offline, then forwards events to
+`telefon::SerialConsole::printEvent`. Its PCMU callback feeds `CallAudio`.
+To add LEDs, ringing outputs, or another UI, extend the application handler
+without removing those playback lifecycle resets.
 
 Events include registration ready/offline, incoming/ringing/connected/ended,
 media active, and errors. Callbacks run synchronously during phone processing:
@@ -380,8 +410,9 @@ inside a callback.
 
 The console is optional: removing its object and poll call does not stop
 registration, incoming calls, or RTP. Supply your own event handler so errors
-remain visible. Real microphone/speaker support is still future work; the
-current audio remains a generated network tone, not local playback.
+remain visible. Real microphone capture is still future work; outgoing audio
+remains a generated network tone. Keep `audio.poll()` running for received
+call playback.
 
 ## Host-side tests without a board
 
@@ -399,3 +430,6 @@ upload or Wi-Fi testing. The modular firmware must be reflashed to update a
 board running an earlier build.
 DAC tests check continuous 440 Hz stereo samples, level, partial/DMA-blocked
 writes, and error cleanup without recording an audio file.
+Call-playback tests cover RTP header extensions/padding and malformed packets,
+PCMU decode levels, stereo sample repetition, sequence/timestamp wraparound,
+packet loss/duplicates, buffer overflow, partial writes, and reset to silence.

@@ -29,6 +29,9 @@ class FakePlatform : public telefon::PhonePlatform {
   std::vector<std::string> sip;
   std::vector<std::string> rtpHosts;
   std::vector<std::vector<uint8_t> > rtpPackets;
+  std::vector<uint8_t> receivedPcmu;
+  uint16_t receivedSequence = 0;
+  uint32_t receivedTimestamp = 0;
   std::vector<Event> events;
   uint32_t time = 1000;
   uint32_t counter = 0;
@@ -42,6 +45,12 @@ class FakePlatform : public telefon::PhonePlatform {
   uint32_t randomNumber() override { return 0x12345678u + counter++ * 0x9e3779b9u; }
   void event(telefon::PhoneEvent kind, int code, const std::string& detail) override {
     events.push_back(Event{kind, code, detail});
+  }
+  void receivePcmu(const uint8_t* data, size_t length, uint16_t sequence,
+                    uint32_t timestamp) override {
+    receivedPcmu.assign(data, data + length);
+    receivedSequence = sequence;
+    receivedTimestamp = timestamp;
   }
 
   bool has(telefon::PhoneEvent kind, int code) const {
@@ -245,6 +254,39 @@ void testIncomingCallAnswerMediaAndRemoteHangup() {
   CHECK(!phone.media().active);
 }
 
+void testReceivedRtpValidationAndPayloadDelivery() {
+  FakePlatform platform;
+  telefon::PhoneConfig settings = config();
+  settings.autoAnswer = true;
+  telefon::SipPhone phone(platform, settings);
+  registerPhone(platform, phone);
+  deliver(phone, invite("receive"));
+  std::string to = header(platform.sip.back(), "To");
+  deliver(phone, inDialog("ACK", "receive", to.substr(to.find(";tag=") + 5), "1"));
+  // One CSRC, one 4-byte extension word, two samples, then two bytes of padding.
+  const uint8_t packet[] = {
+    0xb1, 0x80, 0x12, 0x34, 0x89, 0xab, 0xcd, 0xef, 0, 0, 0, 1,
+    0, 0, 0, 2, 0xbe, 0xde, 0, 1, 0, 0, 0, 0, 0x80, 0xff, 0, 2
+  };
+  phone.receiveRtp(packet, sizeof(packet));
+  CHECK(platform.receivedPcmu == std::vector<uint8_t>({0x80, 0xff}));
+  CHECK(platform.receivedSequence == 0x1234);
+  CHECK(platform.receivedTimestamp == 0x89abcdef);
+  CHECK(phone.media().received == 1);
+  for (size_t length = 0; length < 24; ++length)
+    phone.receiveRtp(packet, length);
+  std::vector<uint8_t> invalid(packet, packet + sizeof(packet));
+  invalid[1] = 101;  // DTMF / non-PCMU payload.
+  phone.receiveRtp(invalid.data(), invalid.size());
+  invalid[1] = 0;
+  invalid.back() = 0;  // Invalid padding.
+  phone.receiveRtp(invalid.data(), invalid.size());
+  invalid.back() = 20;
+  phone.receiveRtp(invalid.data(), invalid.size());
+  CHECK(phone.media().received == 1);
+  CHECK(platform.receivedPcmu.size() == 2);
+}
+
 void testAutoAnswerAndContinuousTone() {
   FakePlatform platform;
   telefon::PhoneConfig settings = config();
@@ -392,6 +434,7 @@ int main() {
   testRegistrationTimesOutAndRetries();
   testIncomingCallAnswerMediaAndRemoteHangup();
   testAutoAnswerAndContinuousTone();
+  testReceivedRtpValidationAndPayloadDelivery();
   testBusyCancelAndOptions();
   testOutgoingCallWithChallengeAndLocalHangup();
   testCancelOutgoingCall();

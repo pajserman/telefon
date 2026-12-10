@@ -11,8 +11,9 @@ namespace telefon {
 class PhoneService : private PhonePlatform {
  public:
   using EventHandler = void (&)(PhoneEvent, int, const std::string&);
+  using AudioHandler = void (*)(const uint8_t*, size_t, uint16_t, uint32_t);
 
-  PhoneService(const PhoneConfig& config, EventHandler onEvent);
+  PhoneService(const PhoneConfig& config, EventHandler onEvent, AudioHandler onAudio = nullptr);
   bool begin(const char* wifiSsid, const char* wifiPassword);
   void poll();
 
@@ -34,9 +35,12 @@ class PhoneService : private PhonePlatform {
   uint32_t milliseconds() override;
   uint32_t randomNumber() override;
   void event(PhoneEvent kind, int code, const std::string& detail) override;
+  void receivePcmu(const uint8_t* data, size_t length,
+                    uint16_t sequence, uint32_t timestamp) override;
 
   PhoneConfig config_;
   EventHandler onEvent_;
+  AudioHandler onAudio_;
   SipPhone phone_;
   WiFiUDP sipSocket_;
   WiFiUDP rtpSocket_;

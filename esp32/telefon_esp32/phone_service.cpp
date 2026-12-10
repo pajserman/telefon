@@ -6,8 +6,8 @@
 
 namespace telefon {
 
-PhoneService::PhoneService(const PhoneConfig& config, EventHandler onEvent)
-    : config_(config), onEvent_(onEvent), phone_(*this, config) {}
+PhoneService::PhoneService(const PhoneConfig& config, EventHandler onEvent, AudioHandler onAudio)
+    : config_(config), onEvent_(onEvent), onAudio_(onAudio), phone_(*this, config) {}
 
 bool PhoneService::begin(const char* wifiSsid, const char* wifiPassword) {
   if (started_) {
@@ -84,6 +84,7 @@ void PhoneService::receivePackets() {
     int size = rtpSocket_.parsePacket();
     if (size <= 0) break;
     int length = rtpSocket_.read(rtpBuffer_, sizeof(rtpBuffer_));
+    if (size > static_cast<int>(sizeof(rtpBuffer_))) continue;
     if (length > 0) phone_.receiveRtp(rtpBuffer_, static_cast<size_t>(length));
   }
 }
@@ -112,6 +113,11 @@ uint32_t PhoneService::randomNumber() { return esp_random(); }
 
 void PhoneService::event(PhoneEvent kind, int code, const std::string& detail) {
   onEvent_(kind, code, detail);
+}
+
+void PhoneService::receivePcmu(const uint8_t* data, size_t length,
+                               uint16_t sequence, uint32_t timestamp) {
+  if (onAudio_) onAudio_(data, length, sequence, timestamp);
 }
 
 }  // namespace telefon

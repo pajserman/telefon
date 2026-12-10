@@ -4,7 +4,8 @@ A small LAN telephone system: one central server, a browser administration
 interface, desktop clients, and an ESP32 test client that call each other using
 four-digit numbers.
 The project started as a way to bring an old rotary phone back to life.
-Real ESP32 audio, the rotary dial, and the hook switch are future work.
+ESP32 microphone input, the rotary dial, and the hook switch are future work;
+received audio can play through a PCM510x I2S DAC.
 
 ## What runs where
 
@@ -15,7 +16,7 @@ Real ESP32 audio, the rotary dial, and the hook switch are future work.
 | Python web interface | Adds/removes accounts, edits names, and shows live phone state | Server computer, in Docker |
 | Python phonebook service | Shares phone numbers and names with desktop clients | Server computer, in Docker |
 | C/PJSIP client | Uses your microphone and speakers to make and receive calls | Each client computer |
-| ESP32 test client | Proves calls work over Wi-Fi; audio is mocked | ESP32 DevKit v1 |
+| ESP32 test client | Wi-Fi calls with DAC playback and mock microphone | ESP32 DevKit v1 |
 
 Calls use **SIP/UDP and unencrypted RTP audio**. Passwords authenticate phones;
 they do not encrypt calls. Use this only on a trusted LAN, not the Internet.
@@ -282,11 +283,12 @@ If `list` reports a connection error, check `docker compose ps -a phonebook`,
 
 [esp32/](./esp32/) contains firmware that turns an **ESP32 DevKit v1** into a
 phone controlled from the serial monitor. It uses the same server and commands.
-Audio is mocked: during a call it sends a **440 Hz test tone** (heard on the
-desktop client) and counts received audio packets instead of playing them.
+Microphone input is mocked: during a call it sends a **440 Hz test tone** (heard
+on the desktop client). Received call audio plays through a **PCM510x I2S DAC**.
 Incoming calls are answered automatically; the tone continues until either
 side hangs up. A second call while busy is rejected.
-No microphone, speaker, or DAC wiring is needed.
+No microphone is needed. For listening, connect the DAC and an amplifier/powered
+speaker as described in the [ESP32 guide](esp32/README.md#received-call-playback).
 
 1. Create an account for the ESP32 in the web interface, for example **0103**,
    and save its password.
@@ -325,8 +327,9 @@ hangup
 status
 ```
 
-During a call it prints `media rtp sent=... received=...` every 5 seconds; both
-numbers increasing means audio flows in both directions. `quit` unregisters the
+During a call it prints `media rtp sent=... received=...` and DAC playback sample
+counters approximately every 5 seconds. Speak from the other phone to test
+received audio; counters alone do not verify analog output. `quit` unregisters the
 ESP32; press the board's **EN/RESET** button to start again. To change Wi-Fi or
 account settings, edit `telefon_config.h` and flash again. Set
 `TELEFON_TEST_TONE_HZ` to `0` to send silence instead of a tone.
