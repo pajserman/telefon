@@ -1,0 +1,2 @@
+# CPython 3.12, Windows x64. Community-built PJSIP bindings.
+pjsua2-wheel==2.15.3 --hash=sha256:085801f8479efcf69cf60d2b26ce3e73f7a7de7ba4d38bc8eb4b84c88c2a19e9

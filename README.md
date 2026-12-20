@@ -16,6 +16,7 @@ received audio can play through a PCM510x I2S DAC.
 | Python web interface | Adds/removes accounts, edits names, and shows live phone state | Server computer, in Docker |
 | Python phonebook service | Shares phone numbers and names with desktop clients | Server computer, in Docker |
 | C/PJSIP client | Uses your microphone and speakers to make and receive calls | Each client computer |
+| Python/Tkinter client | Desktop calls and phonebook using PJSIP audio | Windows 11 x64 laptop |
 | ESP32 test client | Wi-Fi calls with DAC playback and mock microphone | ESP32 DevKit v1 |
 
 Calls use **SIP/UDP and unencrypted RTP audio**. Passwords authenticate phones;
@@ -31,7 +32,9 @@ or LLM the standalone [client implementation specification](client_spec.md).
 - A **Linux server with Docker Engine and Docker Compose** is recommended.
 - Docker Engine and Docker Desktop use explicitly published SIP and audio UDP
   ports; host networking is not required.
-- The client instructions below target **macOS with Homebrew**. Other Unix-like
+- For a **Windows 11 laptop**, use the [Python client setup](python_client/README.md)
+  (64-bit Python 3.12; no C++ compiler needed).
+- The C client instructions below target **macOS with Homebrew**. Other Unix-like
   systems need a C compiler, Make, pkg-config, and PJSIP 2.15+ development files
   with audio support.
 - Have the project checked out on both server and client computers.
@@ -148,6 +151,9 @@ open **http://localhost:8080** in your browser. Do not publish the
 unauthenticated web interface directly to the LAN or Internet.
 
 ## 3. Build and connect the clients
+
+On **Windows 11**, follow the [Python desktop client instructions](python_client/README.md).
+The following build commands are for the existing C/macOS client.
 
 On **each client Mac**, install the dependencies and build:
 
